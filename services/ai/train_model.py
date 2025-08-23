@@ -81,91 +81,109 @@ def main(input_csv: str, out_canonical: str, threshold: int,
         raise ValueError(f"Missing columns in training CSV: {missing}")
 
     # ---- Features/Target ----
-    X = df[FEATURES].copy()
-    y = (df["delay_minutes"].astype(float) >= float(threshold)).astype(int)
+X = df[FEATURES].apply(pd.to_numeric, errors="coerce")  # PATCH: 숫자 강제 변환
+# NaN/inf 보호: Imputer가 NaN은 처리하지만, inf는 미리 정리
+X = X.replace([np.inf, -np.inf], np.nan)
 
-    # ---- Class balance log ----
-    counts = np.bincount(y, minlength=2)
-    neg, pos = int(counts[0]), int(counts[1])
-    total = neg + pos
-    rate = pos / total if total else 0.0
-    print(f"[Class balance] positive={pos}, negative={neg}, positive_rate={rate:.3f}")
+y = (df["delay_minutes"].astype(float) >= float(threshold)).astype(int)
 
-    # ---- Split ----
-    min_class = int(min(pos, neg))
-    strat = y if min_class >= 2 else None
-    if strat is None:
-        print("[Warn] Too few samples per class for stratified split; using unstratified split.")
-    Xtr, Xte, ytr, yte = train_test_split(
-        X, y, test_size=float(test_size), random_state=42, stratify=strat
-    )
+# ---- Class balance log ----
+counts = np.bincount(y, minlength=2)
+neg, pos = int(counts[0]), int(counts[1])
+total = neg + pos
+rate = pos / total if total else 0.0
+print(f"[Class balance] positive={pos}, negative={neg}, positive_rate={rate:.3f}")
 
-    # ---- Safe calibration decision (use counts on TRAIN split) ----
-    tr_counts = np.bincount(ytr, minlength=2)
-    min_class = int(tr_counts.min())
+if total < 4:
+    print("[Warn] Very small dataset (<4 rows). Metrics may be unstable.")  # PATCH
 
-    base = build_base_estimator(model_type)
-    estimator, desc, used_calibration = wrap_with_calibration(base, min_class, calibrate)
+# ---- Split ----
+min_class = int(min(pos, neg))
+strat = y if min_class >= 2 else None
+if strat is None:
+    print("[Warn] Too few samples per class for stratified split; using unstratified split.")
 
-    # ---- Build pipeline ----
-    pipe = Pipeline([
-        ("imp",   SimpleImputer(strategy="median")),
-        ("scal",  StandardScaler()),
-        ("model", estimator),
-    ])
+Xtr, Xte, ytr, yte = train_test_split(
+    X, y, test_size=float(test_size), random_state=42, stratify=strat
+)
 
-    # ---- Fit ----
-    pipe.fit(Xtr, ytr)
+# ---- Safe calibration decision (use counts on TRAIN split) ----
+tr_counts = np.bincount(ytr, minlength=2)
+min_class = int(tr_counts.min())
 
-    # ---- Evaluate ----
-    yhat  = pipe.predict(Xte)
-    try:
-        proba = pipe.predict_proba(Xte)[:, 1]
-    except Exception:
-        proba = None
+base = build_base_estimator(model_type)
+estimator, desc, used_calibration = wrap_with_calibration(base, min_class, calibrate)
 
-    acc = accuracy_score(yte, yhat)
-    try:
-        auc = roc_auc_score(yte, proba) if proba is not None else float("nan")
-    except Exception:
-        auc = float("nan")
+# ---- Build pipeline ----
+pipe = Pipeline([
+    ("imp",   SimpleImputer(strategy="median")),
+    ("scal",  StandardScaler()),
+    ("model", estimator),
+])
 
-    try:
-        brier = brier_score_loss(yte, proba) if proba is not None else float("nan")
-    except Exception:
-        brier = float("nan")
+# ---- Fit ----
+pipe.fit(Xtr, ytr)
 
-    print(f"[Model] {desc}  |  used_calibration={used_calibration}")
-    print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
-    print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
-    print("\n[Classification report]\n", classification_report(yte, yhat, zero_division=0))
-    print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
+# ---- Evaluate ----
+yhat  = pipe.predict(Xte)
+try:
+    proba = pipe.predict_proba(Xte)[:, 1]
+except Exception:
+    proba = None
 
-    # ---- Save model (timestamped + canonical) ----
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    ts_file = out_dir / f"delay_model_{ts}.pkl"
-    joblib.dump(pipe, ts_file)
-    shutil.copy2(ts_file, out_path)
+acc = accuracy_score(yte, yhat)
+try:
+    auc = roc_auc_score(yte, proba) if proba is not None else float("nan")
+except Exception:
+    auc = float("nan")
 
-    # ---- Save metrics.json ----
-    metrics = {
-        "timestamp": ts,
-        "rows_total": int(len(df)),
-        "rows_train": int(len(Xtr)),
-        "rows_test": int(len(Xte)),
-        "threshold_minutes": int(threshold),
-        "features": FEATURES,
-        "model": desc,
-        "used_calibration": bool(used_calibration),
-        "accuracy": float(acc),
-        "roc_auc": float(auc),
-        "brier": float(brier),
-        "class_balance": {"positive": pos, "negative": neg, "positive_rate": float(rate)},
-        "canonical_model": str(out_path.as_posix()),
-        "versioned_model": str(ts_file.as_posix()),
-    }
-    with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
-        json.dump(metrics, f, ensure_ascii=False, indent=2)
+try:
+    brier = brier_score_loss(yte, proba) if proba is not None else float("nan")
+except Exception:
+    brier = float("nan")
+
+print(f"[Model] {desc}  |  used_calibration={used_calibration}")
+print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
+print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
+print("\n[Classification report]\n", classification_report(yte, yhat, zero_division=0))
+print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
+
+# ---- Save model (timestamped + canonical) ----
+ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+ts_file = out_dir / f"delay_model_{ts}.pkl"
+joblib.dump(pipe, ts_file)
+shutil.copy2(ts_file, out_path)
+
+# ---- (PATCH) collect feature signal for metrics.json ----
+feat_signal = {}
+final_model = pipe.named_steps["model"]
+# CalibratedClassifierCV일 수 있으니 base_estimator 추출
+base_est = getattr(final_model, "base_estimator", final_model)
+if hasattr(base_est, "feature_importances_"):
+    feat_signal = {"type": "importances", "values": np.asarray(base_est.feature_importances_).tolist()}
+elif hasattr(base_est, "coef_"):
+    feat_signal = {"type": "coef", "values": np.ravel(base_est.coef_).tolist()}
+
+# ---- Save metrics.json ----
+metrics = {
+    "timestamp": ts,
+    "rows_total": int(len(df)),
+    "rows_train": int(len(Xtr)),
+    "rows_test": int(len(Xte)),
+    "threshold_minutes": int(threshold),
+    "features": FEATURES,
+    "model": desc,
+    "used_calibration": bool(used_calibration),
+    "accuracy": float(acc),
+    "roc_auc": float(auc),
+    "brier": float(brier),
+    "class_balance": {"positive": pos, "negative": neg, "positive_rate": float(rate)},
+    "feature_signal": feat_signal,        # PATCH
+    "canonical_model": str(out_path.as_posix()),
+    "versioned_model": str(ts_file.as_posix()),
+}
+with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
+    json.dump(metrics, f, ensure_ascii=False, indent=2)
 
     print(f"✅ Saved: {ts_file.name}")
     print(f"✅ Updated canonical: {out_path.name}")
@@ -188,5 +206,6 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
+
 
 
