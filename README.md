@@ -5,8 +5,8 @@
 ---
 
 ## Overview / 개요
-- **KR:** Python + Streamlit 기반으로, 날씨 변수(강수량/풍속/체감온도/시정 등)와 운영 데이터를 통합해 **지연 위험 점수**를 계산합니다. 모듈형 ML 파이프라인, 캐싱, 한·영 **문제·해설 섹션**을 제공합니다.
-- **EN:** A Python + Streamlit project that computes **delay risk scores** by integrating weather variables (precipitation/wind/wind-chill/visibility) with ops data. Includes a modular ML pipeline, caching, and a bilingual **problem & solution** section.
+- **KR:** Python + Streamlit 기반으로, 날씨 변수(강수량/풍속/체감온도/시정 등)와 운영 데이터를 통합해 **지연 위험 점수**를 계산합니다. 모듈형 ML 파이프라인(services/ai), ETA 유틸(services/logistics), 날씨 스키마 검증(services/weather), 한·영 **문제·해설 섹션**을 포함합니다.  
+- **EN:** A Python + Streamlit project that computes **delay risk scores** by integrating weather variables with ops data. Includes a modular ML pipeline (services/ai), ETA utilities (services/logistics), weather schema checks (services/weather), and a bilingual **problem & solution** section.
 
 ---
 
@@ -18,13 +18,16 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 
 # (KR) 의존성 설치 / (EN) Install dependencies
-pip install -r requirements.txt
+pip install -r requirements.txt 
 
-# (KR) 앱 실행 / (EN) Run the app
+# (KR) 대시보드 실행 / (EN) Run the dashboard
 streamlit run apps/dashboard/app.py
+
+# (선택) 포트폴리오 보조 화면 / (Optional) Portfolio helper view
+streamlit run apps/dashboard/portfolio_enhance.py
 ~~~
-> **KR:** 시작 스크립트 경로가 다르면 마지막 줄을 실제 경로로 수정하세요.  
-> **EN:** If your entry script differs, update the last line accordingly.
+> **KR:** 시작 스크립트 경로가 다르면 위 경로를 실제 경로로 수정하세요.  
+> **EN:** If your entry path differs, change the command accordingly.
 
 ---
 
@@ -32,25 +35,85 @@ streamlit run apps/dashboard/app.py
 ~~~
 apps/
   dashboard/
-    app.py               # KR: 메인 앱 / EN: main app
+    app.py                 # KR: 메인 Streamlit 앱 / EN: main Streamlit app
+    portfolio_enhance.py   # KR: 포트폴리오 보조 화면 / EN: portfolio helper view
+data/
+  logistics/
+    cities.csv             # KR: 도시 정보 / EN: cities reference
+    routes.csv             # KR: 경로 정보 / EN: routes reference
+  ops/
+    operations.csv         # KR: 운영 이력 샘플 / EN: ops sample
+  training/
+    delivery_history.csv   # KR: 학습용 배송 이력 / EN: training history
+scripts/
+  build_delivery_history.py # KR: 배송 이력 생성 / EN: build training history
+  make_templates.py         # KR: 템플릿 생성 / EN: generate templates
 services/
   ai/
-    model.py             # KR: 위험도 모델 / EN: risk model (train/infer)
+    delay_model.pkl         # KR: 지연 예측 모델(예시) / EN: trained delay model (example)
+    metrics.json            # KR: 평가 지표 / EN: evaluation metrics
+    model.py                # KR: 모델 로딩·추론 / EN: model I/O & inference
+    train_model.py          # KR: 학습 스크립트 / EN: training script
+    train_dummy_model.py    # KR: 더미 학습 / EN: dummy training
+  logistics/
+    eta.py                  # KR: ETA 유틸 / EN: ETA utilities
+  risk/
+    scoring.py              # KR: 위험 점수화 / EN: risk scoring
   weather/
-    client.py            # KR: 날씨 로더 / EN: weather data client
-data/
-  ops/operations.csv     # KR: 운영 샘플 / EN: ops sample
-  logistics/cities.csv   # KR: 참조 데이터 / EN: reference data
-.env.example             # KR: 환경변수 예시 / EN: env example
+    client.py               # KR: 날씨 데이터 로더 / EN: weather data client
+    schema.py               # KR: 스키마 검증 / EN: schema validation
+city_routes_template.xlsx    # KR: 경로 입력 템플릿 / EN: route input template
 requirements.txt
+LICENSE
+.gitignore
+README.md
 ~~~
-> **KR:** 실제 폴더/파일명이 다르면 위 트리를 수정하세요.  
+> **KR:** 실제 파일명이 다르면 위 트리를 맞춰 수정하세요.  
 > **EN:** Adjust the tree if your actual paths differ.
 
 ---
 
-## Configuration (.env)
+## Data & Templates / 데이터 & 템플릿
+- **KR:** `data/logistics/*`, `data/ops/operations.csv`는 샘플입니다. 실제 데이터는 **비식별화**해서 사용하세요.  
+- **EN:** Files under `data/logistics` and `data/ops` are samples. **Anonymize** real data before use.
+- **Template:** `city_routes_template.xlsx` (route definition).
+- **Generate / 생성 스크립트:**
 ~~~bash
+# KR: 학습용 배송 이력 생성 / EN: build training history
+python scripts/build_delivery_history.py
+
+# KR: 템플릿·샘플 생성 / EN: make templates/samples
+python scripts/make_templates.py
+~~~
+
+---
+
+## Training & Inference / 학습 & 추론
+~~~bash
+# (KR) 기본 학습 / (EN) Train
+python services/ai/train_model.py \
+  --input data/training/delivery_history.csv \
+  --output services/ai/delay_model.pkl
+
+# (KR) 더미 모델 학습 / (EN) Dummy training
+python services/ai/train_dummy_model.py
+
+# (KR) 추론(배치 점수화 예시) / (EN) Batch scoring example
+python - <<'PY'
+from services.ai.model import load_model
+from services.risk.scoring import score_file
+m = load_model('services/ai/delay_model.pkl')
+score_file(m, 'data/ops/operations.csv', out_path='data/ops/scored.csv')
+print('Saved: data/ops/scored.csv')
+PY
+~~~
+> **KR:** 실제 인자/함수 이름이 다르면 스크립트 상단 주석을 참고해 수정하세요.  
+> **EN:** If CLI args/functions differ, check script headers and adjust.
+
+---
+
+## Configuration (.env)
+~~~
 # WEATHER_API (if using an external provider)
 WEATHER_API_BASE=
 WEATHER_API_KEY=
@@ -65,29 +128,17 @@ CACHE_TTL=3600
 ---
 
 ## Features / 주요 기능
-- **KR:** 날씨 통합 **지연 위험 점수화**, 모듈형 파이프라인, 스키마 검증, 캐싱, 핫리로드 개발환경  
-- **EN:** Weather-integrated **delay risk scoring**, modular pipeline, schema validation, caching, hot-reload dev  
-- **KR/EN:** Interactive dashboards (Plotly), filters, scenario tweaks
+- **KR:** 날씨 통합 **지연 위험 점수화**, 모듈형 파이프라인, ETA 유틸, 스키마 검증, 앱 레벨 캐싱  
+- **EN:** Weather-integrated **delay risk scoring**, modular pipeline, ETA utilities, schema validation, app-level caching
 
 ---
 
 ## How it works / 동작 개요
 1. **Ingest** — **KR:** 운영+날씨 로드 / **EN:** load ops + weather  
-2. **Preprocess** — **KR:** 스키마 검증·결측/스케일링 / **EN:** validate schema, impute/scale  
-3. **Score** — **KR:** 모델/룰 베이스로 0–1 위험 점수 / **EN:** model or rule-based risk score  
+2. **Preprocess** — **KR:** 스키마 검증·결측/스케일 / **EN:** validate schema, impute/scale  
+3. **Score** — **KR:** 모델/룰로 0–1 위험 점수 / **EN:** model or rule-based risk score  
 4. **Label** — **KR:** 임계치로 Low/Med/High / **EN:** threshold to Low/Med/High  
-5. **Serve** — **KR:** Streamlit UI로 분석 / **EN:** explore via Streamlit UI
-
----
-
-## Example Usage / 예시 사용
-~~~bash
-# Run locally
-streamlit run apps/dashboard/app.py
-
-# (Optional) Headless scoring
-python -m services.ai.model --input data/ops/operations.csv --output data/ops/scored.csv
-~~~
+5. **Serve** — **KR:** Streamlit UI로 탐색 / **EN:** explore via Streamlit UI
 
 ---
 
@@ -102,9 +153,9 @@ python -m services.ai.model --input data/ops/operations.csv --output data/ops/sc
 
 ---
 
-## Data Notes / 데이터 주의
-- **KR:** `data/`에는 비식별 샘플만 포함하거나, 별도 다운로드 안내를 제공하세요.  
-- **EN:** Keep only anonymized samples in `data/`, or provide separate download instructions.
+## Notes on Models & Large Files / 모델 & 대용량 파일
+- **KR:** `services/ai/delay_model.pkl`처럼 큰 파일은 **GitHub Releases**로 옮기는 것을 권장합니다. README에는 다운로드 안내만 남기면 저장소가 가벼워집니다.  
+- **EN:** Consider moving large binaries (e.g., `delay_model.pkl`) to **GitHub Releases** and keep a download note here.
 
 ---
 
