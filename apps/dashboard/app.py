@@ -83,6 +83,11 @@ w_weather = st.sidebar.slider("Weight: Weather risk / 날씨 리스크 가중치
 w_ai = round(1.0 - w_weather, 2)
 st.sidebar.write(f"Weight: AI delay prob = **{w_ai:.2f}**")
 
+# --- Debug toggle ---
+st.sidebar.markdown("---")
+_initial_debug = (str(st.secrets.get("SHOW_DEBUG", "0")) == "1") or (os.environ.get("SHOW_DEBUG", "0") == "1")
+show_debug = st.sidebar.checkbox("Show debug panel / 디버그 패널 표시", value=_initial_debug)
+
 # Buttons: refresh weather + reload model
 st.sidebar.markdown("---")
 if st.sidebar.button("Refresh weather now / 날씨 즉시 새로고침"):
@@ -212,7 +217,7 @@ for w in records:
 weather_df = pd.DataFrame(records)
 
 # Optional debug: show unique AI probabilities (only if SHOW_DEBUG=1)
-if (("SHOW_DEBUG" in st.secrets and str(st.secrets["SHOW_DEBUG"]) == "1") or os.environ.get("SHOW_DEBUG", "0") == "1"):
+if show_debug:
     with st.expander("Debug: unique AI probs / 고유 AI 확률 확인", expanded=False):
         try:
             vals = weather_df["ai_delay_prob"].dropna().to_numpy()
