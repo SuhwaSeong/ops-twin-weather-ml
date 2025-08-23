@@ -222,7 +222,7 @@ with st.expander("Debug: unique AI probs", expanded=False):
 
 # Pretty percent column & tidy order
 if "ai_delay_prob" in weather_df.columns:
-    weather_df["AI Delay Probability (%)"] = (weather_df["ai_delay_prob"] * 100).round(2)
+    weather_df["AI Delay Probability (%)"] = (weather_df["ai_delay_prob"] * 100).round(3)
 
 # Preferred column order (when present)
 cols_pref = [
