@@ -50,21 +50,3 @@ def invalidate_model_cache():
 
 def model_timestamp() -> float:
     return MODEL_PATH.stat().st_mtime if MODEL_PATH.exists() else 0.0
-
-def debug_model_info():
-    m = load_model()
-    print("model type:", type(m))
-    try:
-        # 파이프라인이면 내부 스텝 확인
-        steps = getattr(m, "named_steps", None)
-        if steps:
-            print("pipeline steps:", list(steps.keys()))
-            lr = steps.get("lr") or steps.get("logreg") or steps.get("classifier")
-            if lr is not None:
-                print("coef_ shape:", getattr(lr, "coef_", None).shape)
-                print("coef_:", getattr(lr, "coef_", None))
-                print("intercept_:", getattr(lr, "intercept_", None))
-        # 학습 시 피처 이름
-        print("feature_names_in_:", getattr(m, "feature_names_in_", None))
-    except Exception as e:
-        print("debug error:", e)
