@@ -1,131 +1,142 @@
 # services/ai/train_model.py
+# (KR) 지연 분류 모델 학습 스크립트: 클래스 분포 로그, 확률 보정(Calibration) 옵션, 메트릭 저장
+# (EN) Training script with class balance log, optional probability calibration, and metrics dump
+
 import argparse, json, shutil
 from datetime import datetime
 from pathlib import Path
 
-import numpy as pd, joblib
-import numpy as np
-import pandas as pd
+import pandas as pd, numpy as np, joblib
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.calibration import CalibratedClassifierCV
+from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import (
-    accuracy_score,
-    roc_auc_score,
-    average_precision_score,
-    brier_score_loss,
-    classification_report,
+    accuracy_score, roc_auc_score, classification_report,
+    confusion_matrix, brier_score_loss
 )
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.calibration import CalibratedClassifierCV
 
-# 🔧 단일 진실원 — 예측/앱과 동일하게 유지
+# Single source of truth for features
 FEATURES = ["precip", "wind", "feels_like", "visibility"]
 
+def build_estimator(model_type: str, calibrate: bool):
+    """
+    Return (final_model, description)
+    model_type: 'rf' or 'lr'
+    calibrate: bool -> wrap with CalibratedClassifierCV
+    """
+    if model_type == "lr":
+        base = LogisticRegression(
+            solver="liblinear",
+            class_weight="balanced",
+            max_iter=1000,
+        )
+    else:  # 'rf'
+        base = RandomForestClassifier(
+            n_estimators=300,
+            random_state=42,
+            class_weight="balanced",
+        )
 
-def main(input_csv: str, out_canonical: str, threshold: int = 30):
-    """
-    delay_minutes >= threshold  → 1(지연) 라벨을 만들어 학습.
-    개선점:
-      - 불균형 보정(class_weight)
-      - 트리 수/리프 크기 조정(확률 분해능 ↑, 과적합 ↓)
-      - 확률 보정(CalibratedClassifierCV, isotonic 우선)
-      - 다양한 메트릭 기록(AUC, AP, Brier, 고유 확률 개수 등)
-    """
+    model = base
+    desc = model.__class__.__name__
+    if calibrate:
+        # isotonic is more flexible; sigmoid is faster. Choose via arg if needed later.
+        model = CalibratedClassifierCV(base, method="isotonic", cv=3)
+        desc = f"Calibrated({desc})"
+    return model, desc
+
+
+def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, calibrate: bool, test_size: float):
     root = Path(__file__).resolve().parents[2]
     in_path = root / input_csv
     out_path = root / out_canonical
     out_dir = out_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ── 데이터 로드 & 라벨 생성 ───────────────────────────────────────────────
+    # ---- Load ----
     df = pd.read_csv(in_path)
-    for c in FEATURES + ["delay_minutes"]:
-        if c not in df.columns:
-            raise ValueError(f"Missing column: {c}")
 
+    # ---- Validate columns ----
+    needed = FEATURES + ["delay_minutes"]
+    missing = [c for c in needed if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing columns: {missing}")
+
+    # ---- Features/Target ----
     X = df[FEATURES].copy()
-    y = (df["delay_minutes"] >= threshold).astype(int)
+    y = (df["delay_minutes"] >= int(threshold)).astype(int)
 
+    # ---- Class balance log ----
+    pos = int(y.sum()); neg = int((1 - y).sum())
+    total = pos + neg
+    rate = pos / total if total else 0
+    print(f"[Class balance] positive={pos}, negative={neg}, rate={rate:.3f}")
+
+    # ---- Split ----
     Xtr, Xte, ytr, yte = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
+        X, y, test_size=float(test_size), random_state=42, stratify=y if pos and neg else None
     )
 
-    # ── 베이스 모델: RF (불균형 보정 + 확률 분해능 ↑) ─────────────────────────
-    rf = RandomForestClassifier(
-        n_estimators=500,              # 분해능↑ (트리 수가 확률 계단을 촘촘하게)
-        min_samples_leaf=20,           # 너무 작은 리프 방지, 확률 안정
-        class_weight="balanced_subsample",
-        n_jobs=-1,
-        random_state=42,
-    )
+    # ---- Build pipeline ----
+    estimator, desc = build_estimator(model_type, calibrate)
+    pipe = Pipeline([
+        ("imp",   SimpleImputer(strategy="median")),
+        ("scal",  StandardScaler()),
+        ("model", estimator),
+    ])
 
-    base_pipe = Pipeline(
-        steps=[
-            ("imp", SimpleImputer(strategy="median")),  # 결측 보정
-            ("rf", rf),
-        ]
-    )
+    # ---- Fit ----
+    pipe.fit(Xtr, ytr)
 
-    # ── 확률 보정(캘리브레이션) : 계단형 확률을 부드럽게 ───────────────────────
-    # 데이터가 충분하면 isotonic, 부족하면 sigmoid로 자동 폴백
+    # ---- Evaluate ----
+    yhat  = pipe.predict(Xte)
     try:
-        model = CalibratedClassifierCV(base_estimator=base_pipe, cv=3, method="isotonic")
-        model.fit(Xtr, ytr)
+        proba = pipe.predict_proba(Xte)[:, 1]
     except Exception:
-        model = CalibratedClassifierCV(base_estimator=base_pipe, cv=3, method="sigmoid")
-        model.fit(Xtr, ytr)
-
-    # ── 평가 ────────────────────────────────────────────────────────────────
-    proba = model.predict_proba(Xte)[:, 1]
-    yhat = (proba >= 0.5).astype(int)  # 리포트용 이진 예측
+        proba = None
 
     acc = accuracy_score(yte, yhat)
-    auc = roc_auc_score(yte, proba)
-    ap = average_precision_score(yte, proba)  # PR-AUC
-    brier = brier_score_loss(yte, proba)
-    uniq = np.unique(np.round(proba, 6))  # 고유 확률(해상도 점검)
-
-    print(f"Samples: train={len(Xtr)}, test={len(Xte)}  |  Pos rate(test)={yte.mean():.4f}")
-    print(f"Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | PR-AUC={ap:.3f} | Brier={brier:.4f}")
-    print(f"Unique prob values (rounded 6dp): {len(uniq)}  e.g. {uniq[:10]}")
-    print("\nClassification report:\n", classification_report(yte, yhat, digits=3))
-
-    # ── 저장(버전 + 캐노니컬), 메트릭 기록 ────────────────────────────────────
-    # NOTE: feature_names_in_을 모델에 강제로 심어 예측 시 정렬/검증에 사용
     try:
-        setattr(model, "feature_names_in_", np.array(FEATURES))
+        auc = roc_auc_score(yte, proba) if proba is not None else float("nan")
     except Exception:
-        pass
+        auc = float("nan")
 
+    try:
+        brier = brier_score_loss(yte, proba) if proba is not None else float("nan")
+    except Exception:
+        brier = float("nan")
+
+    print(f"[Model] {desc}")
+    print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
+    print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
+    print("\n[Classification report]\n", classification_report(yte, yhat))
+    print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
+
+    # ---- Save model (timestamped + canonical) ----
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     ts_file = out_dir / f"delay_model_{ts}.pkl"
-    joblib.dump(model, ts_file)
+    joblib.dump(pipe, ts_file)
     shutil.copy2(ts_file, out_path)
 
+    # ---- Save metrics.json ----
     metrics = {
         "timestamp": ts,
         "rows_total": int(len(df)),
         "rows_train": int(len(Xtr)),
         "rows_test": int(len(Xte)),
-        "positive_rate_test": float(yte.mean()),
         "threshold_minutes": int(threshold),
         "features": FEATURES,
+        "model": desc,
         "accuracy": float(acc),
         "roc_auc": float(auc),
-        "pr_auc": float(ap),
         "brier": float(brier),
-        "unique_prob_values": int(len(uniq)),
+        "class_balance": {"positive": pos, "negative": neg, "rate": float(rate)},
         "canonical_model": str(out_path.as_posix()),
         "versioned_model": str(ts_file.as_posix()),
-        "calibration": getattr(model, "method", "isotonic/sigmoid"),
-        "estimator": "RandomForestClassifier+Calibrated",
-        "rf_params": {
-            "n_estimators": 500,
-            "min_samples_leaf": 20,
-            "class_weight": "balanced_subsample",
-            "random_state": 42,
-        },
     }
     with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
         json.dump(metrics, f, ensure_ascii=False, indent=2)
@@ -136,9 +147,19 @@ def main(input_csv: str, out_canonical: str, threshold: int = 30):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--input", default="data/training/delivery_history.csv")
-    ap.add_argument("--output", default="services/ai/delay_model.pkl")
-    ap.add_argument("--threshold", type=int, default=30, help="Label as delayed if delay_minutes >= threshold")
+    ap = argparse.ArgumentParser(description="Train delay classifier with optional calibration.")
+    ap.add_argument("--input",  default="data/training/delivery_history.csv",
+                    help="Path to training CSV relative to project root.")
+    ap.add_argument("--output", default="services/ai/delay_model.pkl",
+                    help="Canonical model path (a timestamped copy is also saved).")
+    ap.add_argument("--threshold", type=int, default=30,
+                    help="Minutes to define positive (delay >= threshold).")
+    ap.add_argument("--model", choices=["rf", "lr"], default="rf",
+                    help="Base estimator: rf(RandomForest) or lr(LogisticRegression).")
+    ap.add_argument("--calibrate", action="store_true",
+                    help="Enable probability calibration (isotonic, cv=3).")
+    ap.add_argument("--test_size", type=float, default=0.2,
+                    help="Test split ratio.")
     args = ap.parse_args()
-    main(args.input, args.output, args.threshold)
+
+    main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
