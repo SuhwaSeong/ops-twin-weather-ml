@@ -1,23 +1,30 @@
 # ops-twin-weather-ml
-**KR:** 물류 운영 데이터와 날씨 데이터를 결합하여 배송 지연·리스크를 예측하는 AI 기반 운영 디지털 트윈  
-**EN:** AI-powered Operational Digital Twin for logistics — combines ops + weather data to predict delivery delays and risk.
+**KR:** 물류 운영 데이터 + 날씨 데이터를 결합하여 **배송 지연 위험**을 예측하고, 경로 ETA를 리스크로 조정하는 Streamlit 대시보드  
+**EN:** Streamlit dashboard that fuses **ops + weather** to predict delivery delay risk and **risk-weight** route ETAs.
 
 ---
 
 ## Overview / 개요
-- **KR:** Python + Streamlit 기반 대시보드로, 강수량·풍속·체감온도·시정 등 날씨 변수와 운영 데이터를 통합해 **지연 위험 점수**를 계산하고, 경로 ETA를 리스크 가중치로 조정합니다.  
-- **EN:** A Python + Streamlit dashboard that integrates weather variables with ops data to compute **delay risk scores** and adjust route ETAs via weighted risk.
+- **KR:** 도시별 **날씨 리스크**와 **AI 지연확률(0–1)**을 계산하고, 경로별 **가중 리스크**로 **ETA를 조정**합니다.  
+- **EN:** Computes per-city **weather risk** and **AI delay probability (0–1)**, then builds per-route **weighted risk** to **adjust ETA**.
+- **KR:** OpenWeatherMap **라이브 조회 우선**, 실패 시(옵션) **데모 데이터**로 폴백.  
+- **EN:** **Live-first** OpenWeatherMap fetch with optional **demo fallback** on failure.
+- **KR:** 사이드바 **디버그 패널 토글**, 모델 진단(expander), **학습 지표(`metrics.json`) 뷰어** 지원.  
+- **EN:** Sidebar **debug toggle**, model diagnostics expander, and **`metrics.json` viewer** included.
 
-**Key links / 주요 링크**
-- App entry / 앱 시작점: `apps/dashboard/app.py`  
-- Model code / 모델 코드: `services/ai/model.py`, `services/ai/train_model.py`  
-- Sample data / 샘플 데이터: `data/logistics/*.csv`, `data/training/delivery_history.csv`
+**Entry points / 시작점**
+- App: `apps/dashboard/app.py`  
+- AI inference: `services/ai/model.py` (`predict_delay`, `delay_model.pkl`)  
+- Weather: `services/weather/client.py`  
+- Risk: `services/risk/scoring.py`  
+- ETA: `services/logistics/eta.py`
 
 ---
 
 ## Quickstart / 시작하기
-```
-# 1) (Optional) Create & activate venv / 가상환경(선택)
+
+```bash
+# 1) (Optional) venv / 가상환경(선택)
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
@@ -25,19 +32,18 @@ python -m venv .venv
 # 2) Install deps / 의존성 설치
 pip install -r requirements.txt
 
-# 3) (Option A) Enter API key in the sidebar after app starts
-#    (Option B) Or set environment variable before running:
-# Windows (PowerShell):    $env:OWM_API_KEY="YOUR_KEY"
-# macOS/Linux (bash/zsh):  export OWM_API_KEY="YOUR_KEY"
+# 3) API key (choose one) / API 키 설정 (둘 중 하나)
+# 3A) After launch, enter key in sidebar "OpenWeatherMap API Key"
+# 3B) Before launch, set env var:
+#   Windows (PowerShell):  $env:OWM_API_KEY="YOUR_KEY"
+#   macOS/Linux (bash/zsh): export OWM_API_KEY="YOUR_KEY"
 
 # 4) Run app / 대시보드 실행
 streamlit run apps/dashboard/app.py
 ````
 
-**Notes / 참고**
-
-* **Where to enter API key?** In the app’s **left sidebar** text field labeled **“OpenWeatherMap API Key”**.
-* Without a key, you can enable **Demo mode** in the sidebar.
+> **KR:** 키가 없으면 **Demo mode**를 켜서 사용할 수 있습니다.
+> **EN:** If you don’t have a key, enable **Demo mode** in the sidebar.
 
 ---
 
@@ -46,66 +52,181 @@ streamlit run apps/dashboard/app.py
 ```
 apps/
   dashboard/
-    app.py                     # Main Streamlit app / 메인 앱
+    app.py                 # Main Streamlit app / 메인 앱
 data/
   logistics/
-    cities.csv                 # Cities with lat/lon / 도시 좌표
-    routes.csv                 # Route list with base ETA / 경로 및 기본 ETA
-  training/
-    delivery_history.csv       # Training data (features + delay_minutes)
-scripts/
-  build_delivery_history.py    # (Optional) create synthetic training data
-  make_templates.py            # (Optional) make template files
+    cities.csv             # [city, lat, lon]
+    routes.csv             # [src, dst, base_eta_h]
 services/
   ai/
-    model.py                   # Load/predict utilities
-    train_model.py             # Training script (RF/LR + optional calibration)
-    delay_model.pkl            # Trained model (canonical; after training)
-    metrics.json               # Training metrics dump
+    model.py               # model load/predict, cache hot-reload
+    delay_model.pkl        # trained model (optional)
+    metrics.json           # training metrics (optional)
   logistics/
-    eta.py                     # ETA adjustment utilities
+    eta.py                 # ETA adjustment utilities
   risk/
-    scoring.py                 # Weather risk scoring
+    scoring.py             # weather risk scoring
   weather/
-    client.py                  # Live weather fetch (OpenWeatherMap)
-    schema.py                  # Schema validation helpers
-city_routes_template.xlsx
+    client.py              # OpenWeatherMap client
+    schema.py              # schema validation helpers
 requirements.txt
-LICENSE
 README.md
 ```
----
-
-## Data & Templates / 데이터 & 템플릿
-
-* **KR:** `data/logistics/*`는 샘플입니다. 실제 데이터는 **비식별화**해서 사용하세요.
-* **EN:** Files under `data/logistics` are samples. **Anonymize** real data before use.
-* **Template:** `city_routes_template.xlsx` (route definition).
-* **Generate / 생성 스크립트(선택):**
-
-```
-# KR: 학습용 배송 이력 생성 / EN: build training history
-python scripts/build_delivery_history.py
-
-# KR: 템플릿·샘플 생성 / EN: make templates/samples
-python scripts/make_templates.py
-```
 
 ---
 
-## Train the model (CLI) / 모델 학습 (명령행)
+## Data schema / 데이터 형식
 
-`services/ai/train_model.py`는 **랜덤포레스트(RF)** 또는 **로지스틱 회귀(LR)** 기반 이진 분류 모델을 학습합니다. 확률 보정(Calibration)도 선택 가능하며, 데이터가 적을 때는 안전하게 자동 해제됩니다.
+**`data/logistics/cities.csv`**
 
+| city   |    lat |    lon |
+| :----- | -----: | -----: |
+| Berlin |  52.52 | 13.405 |
+| Munich | 48.137 | 11.575 |
+
+**`data/logistics/routes.csv`**
+
+| src    | dst       | base\_eta\_h |
+| :----- | :-------- | -----------: |
+| Berlin | Hamburg   |          5.5 |
+| Munich | Frankfurt |          4.0 |
+
+> **Must-have columns / 필수 컬럼**
+> `cities.csv`: `city, lat, lon` · `routes.csv`: `src, dst, base_eta_h`
+> **KR:** 누락/오류 시 앱이 시작 단계에서 스키마 에러로 중단됩니다.
+> **EN:** App stops at startup with a schema error if columns are missing/invalid.
+
+---
+
+## Environment & Secrets / 환경변수
+
+**Local `.env` (optional) / 로컬 `.env`(선택):**
+
+```env
+OWM_API_KEY=YOUR_OPENWEATHERMAP_KEY
+SHOW_DEBUG=0   # 1이면 앱 로드시 디버그 패널 기본 ON
 ```
-# Basic RF training (threshold=30 minutes) / 기본 학습
+
+**Streamlit Cloud Secrets (TOML):**
+
+```toml
+OWM_API_KEY = "YOUR_OPENWEATHERMAP_KEY"
+SHOW_DEBUG  = "0"  # or "1"
+```
+
+**Priority / 우선순위:** App reads `st.secrets["OWM_API_KEY"]` first, then falls back to `os.environ["OWM_API_KEY"]`.
+
+---
+
+## UI Guide (Sidebar) / 사이드바 가이드
+
+* **OpenWeatherMap API Key**
+  **KR:** 키 입력(시크릿/환경변수 기본값 자동 반영)
+  **EN:** Enter key; defaults from secrets/env are prefilled.
+
+* **Demo mode**
+  **KR:** 샘플 날씨 사용.
+  **EN:** Use sample weather data.
+
+* **Fallback to demo**
+  **KR:** 라이브 조회 실패 시 데모로 자동 전환.
+  **EN:** Auto-switch to demo when live fetch fails.
+
+* **Demo settings (if applicable) / 데모 설정**
+
+  * **Demo weather severity (0.5–2.0)** — KR: 데모 강수/풍속 극값 스케일, EN: scales extremes.
+  * **Demo AI probability boost (%)** — KR: 데모에서만 AI 확률 시각 강조, EN: visual emphasis in demo only.
+
+* **Cost-based threshold / 비용 기반 임계치**
+  `threshold = clamp(0.5 + 0.05 * (cost_fp - cost_fn), 0.1, 0.9)`
+
+* **Route Risk Weights / 경로 리스크 가중치**
+  **KR:** 날씨 리스크 가중치 `w_weather` (AI는 `w_ai = 1 - w_weather`)
+  **EN:** Weather weight `w_weather` (AI weight `w_ai = 1 - w_weather`)
+
+* **Show debug panel / 디버그 패널 표시**
+  **KR:** 토글로 디버그 expander 노출(기본값은 `SHOW_DEBUG`).
+  **EN:** Toggle to show the debug expander (default from `SHOW_DEBUG`).
+
+* **Refresh weather now / 날씨 즉시 새로고침**
+  **KR/EN:** Clears `@st.cache_data` (TTL 300s) and refreshes.
+
+* **Reload model / 모델 다시 불러오기**
+  **KR/EN:** Clears model cache (`invalidate_model_cache()`).
+
+---
+
+## How it works / 동작 개요
+
+1. **Weather (live-first)**
+
+   * **KR:** 도시 리스트를 `ThreadPoolExecutor(max_workers=4)`로 병렬 조회. 성공 시 라이브, 실패 시 옵션에 따라 DEMO-FALLBACK.
+   * **EN:** Parallel fetch via `ThreadPoolExecutor(max_workers=4)`. Uses live results; falls back to demo if enabled.
+   * Cached by `@st.cache_data(ttl=300)`. Manual refresh via sidebar.
+
+2. **Risk & AI delay**
+
+   * **KR:** `weather_risk(w)`로 날씨 리스크 산출 + `predict_delay(features)`로 AI 지연확률 계산.
+   * **EN:** Compute weather risk with `weather_risk(w)` and AI delay probability with `predict_delay(features)`.
+   * **Features:** `["precip","wind","feels_like","visibility"]`
+   * **Demo boost:** In demo (or `condition` starting with `"DEMO"`), applies `demo_ai_boost_pct` (capped at 1.0).
+
+3. **City table / 도시 테이블**
+
+   * **KR:** `AI Delay Probability (%)` 열에 열맵 스타일 적용, 실패항목은 Diagnostics에 모아 표시.
+   * **EN:** Heat styling on `AI Delay Probability (%)`; failures listed in Diagnostics.
+
+4. **Map / 지도**
+
+   * **KR/EN:** `px.scatter_mapbox` (OpenStreetMap). Color by **AI Delay (%)** or **Weather Risk**, size by `ai_delay_prob`.
+
+5. **What-if Simulator**
+
+   * **KR:** 도시 선택 → 슬라이더(강수/풍속/체감/시정) → 즉시 예측 & 임계치 기반 제안.
+   * **EN:** Select a city → adjust sliders (precip/wind/feels-like/visibility) → instant prediction & thresholded suggestion.
+
+6. **Routes: Weighted risk & ETA**
+
+   * **KR:** 출발/도착 평균으로 `route_risk_weather`, `route_ai_prob` 계산 → `route_risk = w_weather * weather + w_ai * ai` → `eta_with_weather`로 ETA 조정.
+   * **EN:** Average src/dst to get `route_risk_weather` & `route_ai_prob` → `route_risk` as weighted sum → adjust ETA via `eta_with_weather`.
+
+7. **Downloads**
+
+   * **KR/EN:** `city_weather_ai_delay.csv`, `routes_weighted_risk.csv`.
+
+---
+
+## Debug & Diagnostics / 디버그 & 진단
+
+**A. Debug: unique AI probs (expander)**
+
+* **KR:** 고유 확률값 목록과 개수 표시. `count=1`이면 상수 예측(더미/피처 문제 가능).
+* **EN:** Shows unique probs and count. `count=1` indicates constant predictions (dummy/features issue).
+
+**B. Model diagnostics (expander)**
+
+* **KR/EN:** pipeline type, final estimator
+* **KR/EN:** trained features vs code FEATURES (mismatch → error)
+* **KR/EN:** DummyClassifier 여부
+* **KR/EN:** `coef_` norm or `feature_importances_` sum
+* **KR/EN:** **training metrics viewer** — reads `services/ai/metrics.json` (if exists)
+
+---
+
+## Training (optional) / 모델 학습(선택)
+
+**Goal / 목적:** Create **`services/ai/delay_model.pkl`** + **`services/ai/metrics.json`**.
+**Features must match / 피처 일치:** `["precip","wind","feels_like","visibility"]`.
+
+```bash
+# RF basic (delay ≥ 30 min = positive)
 python services/ai/train_model.py \
   --input data/training/delivery_history.csv \
   --output services/ai/delay_model.pkl \
   --threshold 30 \
   --model rf
 
-# With probability calibration (small data → auto safe) / 확률 보정(데이터 적으면 자동 안전)
+# (optional) probability calibration / (선택) 확률 보정
 python services/ai/train_model.py \
   --input data/training/delivery_history.csv \
   --output services/ai/delay_model.pkl \
@@ -114,109 +235,69 @@ python services/ai/train_model.py \
   --calibrate
 ```
 
-**Tips / 팁**
-
-* Ensure both classes exist (e.g., some rows with `delay_minutes >= 30`).
-  **KR:** 양쪽 클래스가 최소 2개 이상이면 가장 안정적입니다.
-* After training, the script saves:
-
-  * **`services/ai/delay_model.pkl`** (canonical model)
-  * **`services/ai/metrics.json`** (accuracy / ROC-AUC / Brier / class balance)
-
-**Use in app / 앱에서 사용**
-
-* The app auto-loads `services/ai/delay_model.pkl`.
-* Retrained? Click **“Reload model / 모델 다시 불러오기”** in the sidebar to clear cache.
+> **KR:** 학습 후 사이드바 **Reload model**로 캐시를 비우세요.
+> **EN:** After training, click **Reload model** to clear cache.
 
 ---
 
-## Configuration (.env) / 설정
+## Troubleshooting / 문제 해결
 
-```
-# If you prefer .env file (optional) / .env 사용(선택)
-OWM_API_KEY=YOUR_OPENWEATHERMAP_KEY
-SHOW_DEBUG=0   # (optional) set 1 to show extra debug panels if available
-```
+* **App stops at start / 시작하자마자 중단**
+  **KR:** API 키 없음 + Demo OFF → 안전 중단. 키 입력 또는 Demo ON.
+  **EN:** No API key with Demo OFF → safe stop. Enter key or turn Demo ON.
 
----
+* **All probs look the same / 확률이 전부 동일**
 
-## Features / 주요 기능
+  1. **Debug: unique AI probs** 체크(`count=1`?)
+  2. **Model diagnostics**: DummyClassifier 여부, trained vs code FEATURES 불일치 확인
+  3. 학습 데이터에 양/음성 클래스 존재 확인(임계치 포함)
+  4. 재학습 후 **Reload model**
 
-* **KR:** 날씨 통합 **지연 위험 점수화**, 경로별 **리스크 가중 ETA**, 캐싱/리로드, 진단 패널, CSV 내보내기
-* **EN:** Weather-integrated **delay risk scoring**, per-route **risk-weighted ETA**, caching/reload, diagnostics, CSV exports
+* **Weather not updating / 날씨 미갱신**
+  **KR/EN:** Cache TTL 300s. Use **Refresh weather now**.
 
----
+* **Cannot find `services` folder / `services` 폴더 인식 실패**
+  **KR:** 저장소 루트에서 실행했는지, 상단 루트 탐색 로직과 구조 일치 확인.
+  **EN:** Run from repo root; ensure directory structure matches root detection logic in `app.py`.
 
-## How it works / 동작 개요
-
-1. **Ingest** — Load ops + weather / 운영·날씨 로드
-2. **Preprocess** — Validate schema, impute/scale / 스키마 검증·결측/스케일
-3. **Score** — Weather risk + AI delay prob / 날씨 리스크 + AI 지연확률
-4. **Label** — Threshold to Low/Med/High / 임계치 기반 레벨링
-5. **Serve** — Streamlit UI with tables, map, charts / 테이블·지도·차트
+* **`metrics.json` not shown / 표시 안 됨**
+  **KR/EN:** Not trained yet or wrong path. Ensure `services/ai/metrics.json` exists.
 
 ---
 
-## Streamlit Cloud (Deploy) / 배포
+## Deployment (Streamlit Cloud) / 배포
 
-1. **Connect GitHub repo** → New app
-2. **Repository**: `SuhwaSeong/ops-twin-weather-ml`
+1. Connect GitHub repo → **New app**
+2. **Repository**: `<your-username>/ops-twin-weather-ml`
 3. **Branch**: `main`
 4. **Main file**: `apps/dashboard/app.py`
-5. **Python version**: ok if pinned via `requirements.txt`
-6. **Secrets / 환경변수**
+5. **Python**: auto from `requirements.txt`
+6. **Secrets**:
 
-   * `OWM_API_KEY` = your key
-   * (optional) `SHOW_DEBUG=1` to reveal the debug panel (if present)
-
----
-
-## Example Usage / 사용 예시
-
-* **Table**: Per-city weather + AI delay prob (%) with heat highlighting
-* **Map**: Color by AI delay (%) or weather risk
-* **Charts**: Base vs risk-adjusted ETA; delay (hours) by route
-* **What-if**: Change precip/wind/feels-like/visibility sliders per city
-
-**Troubleshooting / 문제 해결**
-
-* **All probabilities look the same** → Open **Model diagnostics**.
-
-  * If **DummyClassifier** → retrain with real data.
-  * If **feature mismatch** → training features must be exactly `["precip","wind","feels_like","visibility"]`.
-* **Weather fetch fails** → Check API key or enable **Demo mode**.
-* **After retrain not reflected** → Click **Reload model** in sidebar.
+   ```toml
+   OWM_API_KEY = "YOUR_OPENWEATHERMAP_KEY"
+   SHOW_DEBUG  = "1"   # optional / 선택
+   ```
+7. Deploy
 
 ---
 
-## Problem & Solution (KR/EN) / 문제 & 해설
+## Notes / 비고
 
-**\[KR 문제]** 도시·시간대별 **강수량/풍속/체감온도/시정**으로 **배송 지연 위험도**를 추정하고, 위험 레벨(낮음/중간/높음) 임계치를 정의하라.
-**\[KR 해설(요지)]** 학습/검증 분리 → 스케일링 포함 파이프라인 → ROC 기준 임계치로 레벨 매핑.
-
-**\[EN Problem]** Using **precipitation, wind, wind-chill, and visibility** for a city/time window, estimate delivery delay risk and define **low/medium/high** thresholds.
-**\[EN Solution (summary)]** Train/validation split, scaling pipeline, ROC-informed thresholds for level mapping.
-
-**Rubric (10)** Coverage(3) • Justification(3) • Practicality(2) • Clarity(2)
+* **KR:** 데모 모드/폴백은 시연/학습 목적입니다. 운영 적용 시 라이브 API와 실데이터로 학습한 모델 사용을 권장합니다.
+* **EN:** Demo/fallback is for exploration. Use live API + production-trained model in real ops.
+* **KR/EN:** Large binaries (e.g., models) are better managed via Git LFS or Releases.
 
 ---
 
-## Roadmap / 향후 계획
+## Roadmap
 
-* [ ] Notebooks for training & evaluation / 학습·평가 노트북
-* [ ] Export reports (CSV/PNG) / 결과 내보내기
-* [ ] Model registry & experiment tracking / 모델 레지스트리·실험관리
-* [ ] CI for lint/test / CI 파이프라인
+* [ ] Better training examples (dummy/real) / 더 나은 학습 예시
+* [ ] Auto evaluation report / 자동 평가 리포트
+* [ ] CI (lint/test) & data validation / CI 및 데이터 검증
 
 ---
-
-## Contributing / 기여
-
-**KR:** 큰 변경 전에는 이슈를 먼저 알려주세요. PR 환영합니다.
-**EN:** For major changes, please open an issue first. PRs are welcome.
 
 ## License
 
 MIT
-
-
