@@ -46,11 +46,8 @@ st.title("AI Factory & Logistics Ops-Twin — Germany Weather-Aware")
 st.sidebar.header("Controls / 설정")
 
 # API key input (OpenWeatherMap)
-api_key = st.sidebar.text_input(
-    "OpenWeatherMap API Key",
-    type="password",
-    value=os.environ.get("OWM_API_KEY", ""),
-) or os.environ.get("OWM_API_KEY", "")
+default_api = (st.secrets.get("OWM_API_KEY", None) if "OWM_API_KEY" in st.secrets else os.environ.get("OWM_API_KEY", ""))
+api_key = st.sidebar.text_input("OpenWeatherMap API Key", type="password", value=default_api) or default_api
 
 # Demo / fallback
 demo_mode = st.sidebar.checkbox("Demo mode (use sample weather) / 데모 모드", value=False)
@@ -215,7 +212,7 @@ for w in records:
 weather_df = pd.DataFrame(records)
 
 # Optional debug: show unique AI probabilities (only if SHOW_DEBUG=1)
-if os.environ.get("SHOW_DEBUG", "0") == "1":
+if (("SHOW_DEBUG" in st.secrets and str(st.secrets["SHOW_DEBUG"]) == "1") or os.environ.get("SHOW_DEBUG", "0") == "1"):
     with st.expander("Debug: unique AI probs / 고유 AI 확률 확인", expanded=False):
         try:
             vals = weather_df["ai_delay_prob"].dropna().to_numpy()
