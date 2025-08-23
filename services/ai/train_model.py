@@ -1,6 +1,6 @@
 # services/ai/train_model.py
-# (KR) 지연 분류 모델 학습 스크립트: 클래스 분포 로그, 확률 보정(Calibration) 옵션, 메트릭 저장
-# (EN) Training script with class balance log, optional probability calibration, and metrics dump
+# (KR) 지연 분류 모델 학습 스크립트: 클래스 분포 로그, 확률 보정 자동 안전장치(cv 조정/해제), 메트릭 저장
+# (EN) Training script with class balance log, auto-safe probability calibration (cv adjust/disable), and metrics dump
 
 import argparse, json, shutil
 from datetime import datetime
@@ -16,73 +16,95 @@ from sklearn.metrics import (
     confusion_matrix, brier_score_loss
 )
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear import LogisticRegression
 from sklearn.calibration import CalibratedClassifierCV
 
 # Single source of truth for features
 FEATURES = ["precip", "wind", "feels_like", "visibility"]
 
-def build_estimator(model_type: str, calibrate: bool):
-    """
-    Return (final_model, description)
-    model_type: 'rf' or 'lr'
-    calibrate: bool -> wrap with CalibratedClassifierCV
-    """
+def build_base_estimator(model_type: str):
     if model_type == "lr":
-        base = LogisticRegression(
+        return LogisticRegression(
             solver="liblinear",
             class_weight="balanced",
             max_iter=1000,
         )
-    else:  # 'rf'
-        base = RandomForestClassifier(
-            n_estimators=300,
-            random_state=42,
-            class_weight="balanced",
-        )
+    # default: RandomForest
+    return RandomForestClassifier(
+        n_estimators=300,
+        random_state=42,
+        class_weight="balanced",
+    )
 
-    model = base
-    desc = model.__class__.__name__
-    if calibrate:
-        # isotonic is more flexible; sigmoid is faster. Choose via arg if needed later.
-        model = CalibratedClassifierCV(base, method="isotonic", cv=3)
-        desc = f"Calibrated({desc})"
-    return model, desc
+def wrap_with_calibration(base_estimator, min_class_count: int, want_calibrate: bool):
+    """
+    Decide calibration safely:
+    - Need >= 2 folds and each class must have at least 'cv' samples.
+    - If not enough, disable calibration and print a warning.
+    """
+    if not want_calibrate:
+        return base_estimator, base_estimator.__class__.__name__, False
+
+    # choose cv safely
+    safe_cv = min(3, max(2, min_class_count))  # 2 or 3; bounded by min_class_count
+    if min_class_count < 2:
+        print("[Warn] Not enough samples per class for calibration (min_class<2). Disable calibration.")
+        return base_estimator, base_estimator.__class__.__name__, False
+
+    # heuristic: isotonic needs more data; fall back to sigmoid if data is small
+    method = "isotonic" if min_class_count >= 10 else "sigmoid"
+    model = CalibratedClassifierCV(base_estimator, method=method, cv=safe_cv)
+    desc = f"Calibrated({base_estimator.__class__.__name__}, method={method}, cv={safe_cv})"
+    return model, desc, True
 
 
-def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, calibrate: bool, test_size: float):
+def main(input_csv: str, out_canonical: str, threshold: int,
+         model_type: str, calibrate: bool, test_size: float):
     root = Path(__file__).resolve().parents[2]
     in_path = root / input_csv
     out_path = root / out_canonical
     out_dir = out_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    if not (0.0 < float(test_size) < 1.0):
+        raise ValueError(f"--test_size must be in (0,1). Got {test_size}")
+
     # ---- Load ----
+    if not in_path.exists():
+        raise FileNotFoundError(f"Training CSV not found: {in_path.as_posix()}")
     df = pd.read_csv(in_path)
 
     # ---- Validate columns ----
     needed = FEATURES + ["delay_minutes"]
     missing = [c for c in needed if c not in df.columns]
     if missing:
-        raise ValueError(f"Missing columns: {missing}")
+        raise ValueError(f"Missing columns in training CSV: {missing}")
 
     # ---- Features/Target ----
     X = df[FEATURES].copy()
-    y = (df["delay_minutes"] >= int(threshold)).astype(int)
+    y = (df["delay_minutes"].astype(float) >= float(threshold)).astype(int)
 
     # ---- Class balance log ----
-    pos = int(y.sum()); neg = int((1 - y).sum())
-    total = pos + neg
-    rate = pos / total if total else 0
-    print(f"[Class balance] positive={pos}, negative={neg}, rate={rate:.3f}")
+    counts = np.bincount(y, minlength=2)
+    neg, pos = int(counts[0]), int(counts[1])
+    total = neg + pos
+    rate = pos / total if total else 0.0
+    print(f"[Class balance] positive={pos}, negative={neg}, positive_rate={rate:.3f}")
 
     # ---- Split ----
+    strat = y if (pos > 0 and neg > 0) else None
     Xtr, Xte, ytr, yte = train_test_split(
-        X, y, test_size=float(test_size), random_state=42, stratify=y if pos and neg else None
+        X, y, test_size=float(test_size), random_state=42, stratify=strat
     )
 
+    # ---- Safe calibration decision (use counts on TRAIN split) ----
+    tr_counts = np.bincount(ytr, minlength=2)
+    min_class = int(tr_counts.min())
+
+    base = build_base_estimator(model_type)
+    estimator, desc, used_calibration = wrap_with_calibration(base, min_class, calibrate)
+
     # ---- Build pipeline ----
-    estimator, desc = build_estimator(model_type, calibrate)
     pipe = Pipeline([
         ("imp",   SimpleImputer(strategy="median")),
         ("scal",  StandardScaler()),
@@ -110,10 +132,10 @@ def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, ca
     except Exception:
         brier = float("nan")
 
-    print(f"[Model] {desc}")
+    print(f"[Model] {desc}  |  used_calibration={used_calibration}")
     print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
     print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
-    print("\n[Classification report]\n", classification_report(yte, yhat))
+    print("\n[Classification report]\n", classification_report(yte, yhat, zero_division=0))
     print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
 
     # ---- Save model (timestamped + canonical) ----
@@ -131,10 +153,11 @@ def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, ca
         "threshold_minutes": int(threshold),
         "features": FEATURES,
         "model": desc,
+        "used_calibration": bool(used_calibration),
         "accuracy": float(acc),
         "roc_auc": float(auc),
         "brier": float(brier),
-        "class_balance": {"positive": pos, "negative": neg, "rate": float(rate)},
+        "class_balance": {"positive": pos, "negative": neg, "positive_rate": float(rate)},
         "canonical_model": str(out_path.as_posix()),
         "versioned_model": str(ts_file.as_posix()),
     }
@@ -145,9 +168,8 @@ def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, ca
     print(f"✅ Updated canonical: {out_path.name}")
     print(f"📊 Metrics: { (out_dir / 'metrics.json').as_posix() }")
 
-
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Train delay classifier with optional calibration.")
+    ap = argparse.ArgumentParser(description="Train delay classifier with safe calibration.")
     ap.add_argument("--input",  default="data/training/delivery_history.csv",
                     help="Path to training CSV relative to project root.")
     ap.add_argument("--output", default="services/ai/delay_model.pkl",
@@ -157,9 +179,9 @@ if __name__ == "__main__":
     ap.add_argument("--model", choices=["rf", "lr"], default="rf",
                     help="Base estimator: rf(RandomForest) or lr(LogisticRegression).")
     ap.add_argument("--calibrate", action="store_true",
-                    help="Enable probability calibration (isotonic, cv=3).")
+                    help="Try probability calibration (isotonic/sigmoid). Auto-disable if data too small.")
     ap.add_argument("--test_size", type=float, default=0.2,
-                    help="Test split ratio.")
+                    help="Test split ratio in (0,1).")
     args = ap.parse_args()
 
     main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
