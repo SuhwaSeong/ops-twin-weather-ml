@@ -19,10 +19,11 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear import LogisticRegression
 from sklearn.calibration import CalibratedClassifierCV
 
-# Single source of truth for features
+# ---- Single source of truth for features ----
 FEATURES = ["precip", "wind", "feels_like", "visibility"]
 
 def build_base_estimator(model_type: str):
+    """(KR) 기본 모델 선택 / (EN) choose base estimator"""
     if model_type == "lr":
         return LogisticRegression(
             solver="liblinear",
@@ -38,20 +39,23 @@ def build_base_estimator(model_type: str):
 
 def wrap_with_calibration(base_estimator, min_class_count: int, want_calibrate: bool):
     """
-    Decide calibration safely:
-    - Need >= 2 folds and each class must have at least 'cv' samples.
-    - If not enough, disable calibration and print a warning.
+    (KR) 작은 데이터에서 안전하게 확률 보정 결정:
+         - 각 클래스 샘플 수가 2 미만이면 보정 비활성화
+         - 샘플이 적으면 sigmoid, 충분하면 isotonic
+         - cv는 2~3 사이에서 min_class_count 이하로 설정
+    (EN) Safe calibration for small data:
+         - disable if min_class_count < 2
+         - use sigmoid for small data, isotonic for larger
+         - cv in [2,3], bounded by min_class_count
     """
     if not want_calibrate:
         return base_estimator, base_estimator.__class__.__name__, False
 
-    # choose cv safely
-    safe_cv = min(3, max(2, min_class_count))  # 2 or 3; bounded by min_class_count
     if min_class_count < 2:
         print("[Warn] Not enough samples per class for calibration (min_class<2). Disable calibration.")
         return base_estimator, base_estimator.__class__.__name__, False
 
-    # heuristic: isotonic needs more data; fall back to sigmoid if data is small
+    safe_cv = min(3, max(2, min_class_count))  # 2 or 3 only, and ≤ min_class_count
     method = "isotonic" if min_class_count >= 10 else "sigmoid"
     model = CalibratedClassifierCV(base_estimator, method=method, cv=safe_cv)
     desc = f"Calibrated({base_estimator.__class__.__name__}, method={method}, cv={safe_cv})"
@@ -80,110 +84,99 @@ def main(input_csv: str, out_canonical: str, threshold: int,
     if missing:
         raise ValueError(f"Missing columns in training CSV: {missing}")
 
+    # ensure numeric features
+    for c in FEATURES:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    if df[FEATURES].isna().all(axis=None):
+        raise ValueError("All feature values are NaN after coercion. Check your CSV.")
+
     # ---- Features/Target ----
-X = df[FEATURES].apply(pd.to_numeric, errors="coerce")  # PATCH: 숫자 강제 변환
-# NaN/inf 보호: Imputer가 NaN은 처리하지만, inf는 미리 정리
-X = X.replace([np.inf, -np.inf], np.nan)
+    X = df[FEATURES].copy()
+    y = (pd.to_numeric(df["delay_minutes"], errors="coerce").fillna(0) >= float(threshold)).astype(int)
 
-y = (df["delay_minutes"].astype(float) >= float(threshold)).astype(int)
+    # ---- Class balance log ----
+    counts = np.bincount(y, minlength=2)
+    neg, pos = int(counts[0]), int(counts[1])
+    total = neg + pos
+    rate = pos / total if total else 0.0
+    print(f"[Class balance] positive={pos}, negative={neg}, positive_rate={rate:.3f}")
 
-# ---- Class balance log ----
-counts = np.bincount(y, minlength=2)
-neg, pos = int(counts[0]), int(counts[1])
-total = neg + pos
-rate = pos / total if total else 0.0
-print(f"[Class balance] positive={pos}, negative={neg}, positive_rate={rate:.3f}")
+    # ---- Split ----
+    min_class = int(min(pos, neg))
+    # stratify only if each class has at least 2 samples
+    strat = y if min_class >= 2 else None
+    if strat is None:
+        print("[Warn] Too few samples per class for stratified split; using unstratified split.")
+    Xtr, Xte, ytr, yte = train_test_split(
+        X, y, test_size=float(test_size), random_state=42, stratify=strat
+    )
 
-if total < 4:
-    print("[Warn] Very small dataset (<4 rows). Metrics may be unstable.")  # PATCH
+    # ---- Safe calibration decision (use TRAIN counts) ----
+    tr_counts = np.bincount(ytr, minlength=2)
+    min_class_train = int(tr_counts.min())
 
-# ---- Split ----
-min_class = int(min(pos, neg))
-strat = y if min_class >= 2 else None
-if strat is None:
-    print("[Warn] Too few samples per class for stratified split; using unstratified split.")
+    base = build_base_estimator(model_type)
+    estimator, desc, used_calibration = wrap_with_calibration(base, min_class_train, calibrate)
 
-Xtr, Xte, ytr, yte = train_test_split(
-    X, y, test_size=float(test_size), random_state=42, stratify=strat
-)
+    # ---- Build pipeline ----
+    pipe = Pipeline([
+        ("imp",   SimpleImputer(strategy="median")),
+        ("scal",  StandardScaler()),
+        ("model", estimator),
+    ])
 
-# ---- Safe calibration decision (use counts on TRAIN split) ----
-tr_counts = np.bincount(ytr, minlength=2)
-min_class = int(tr_counts.min())
+    # ---- Fit ----
+    pipe.fit(Xtr, ytr)
 
-base = build_base_estimator(model_type)
-estimator, desc, used_calibration = wrap_with_calibration(base, min_class, calibrate)
+    # ---- Evaluate ----
+    yhat  = pipe.predict(Xte)
+    try:
+        proba = pipe.predict_proba(Xte)[:, 1]
+    except Exception:
+        proba = None
 
-# ---- Build pipeline ----
-pipe = Pipeline([
-    ("imp",   SimpleImputer(strategy="median")),
-    ("scal",  StandardScaler()),
-    ("model", estimator),
-])
+    acc = accuracy_score(yte, yhat)
+    try:
+        auc = roc_auc_score(yte, proba) if proba is not None else float("nan")
+    except Exception:
+        auc = float("nan")
 
-# ---- Fit ----
-pipe.fit(Xtr, ytr)
+    try:
+        brier = brier_score_loss(yte, proba) if proba is not None else float("nan")
+    except Exception:
+        brier = float("nan")
 
-# ---- Evaluate ----
-yhat  = pipe.predict(Xte)
-try:
-    proba = pipe.predict_proba(Xte)[:, 1]
-except Exception:
-    proba = None
+    print(f"[Model] {desc}  |  used_calibration={used_calibration}")
+    print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
+    print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
+    print("\n[Classification report]\n", classification_report(yte, yhat, zero_division=0))
+    print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
 
-acc = accuracy_score(yte, yhat)
-try:
-    auc = roc_auc_score(yte, proba) if proba is not None else float("nan")
-except Exception:
-    auc = float("nan")
+    # ---- Save model (timestamped + canonical) ----
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts_file = out_dir / f"delay_model_{ts}.pkl"
+    joblib.dump(pipe, ts_file)
+    shutil.copy2(ts_file, out_path)
 
-try:
-    brier = brier_score_loss(yte, proba) if proba is not None else float("nan")
-except Exception:
-    brier = float("nan")
-
-print(f"[Model] {desc}  |  used_calibration={used_calibration}")
-print(f"[Samples] train={len(Xtr)}, test={len(Xte)}")
-print(f"[Metrics] Accuracy={acc:.3f} | ROC-AUC={auc:.3f} | Brier={brier:.4f}")
-print("\n[Classification report]\n", classification_report(yte, yhat, zero_division=0))
-print("[Confusion matrix]\n", confusion_matrix(yte, yhat))
-
-# ---- Save model (timestamped + canonical) ----
-ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-ts_file = out_dir / f"delay_model_{ts}.pkl"
-joblib.dump(pipe, ts_file)
-shutil.copy2(ts_file, out_path)
-
-# ---- (PATCH) collect feature signal for metrics.json ----
-feat_signal = {}
-final_model = pipe.named_steps["model"]
-# CalibratedClassifierCV일 수 있으니 base_estimator 추출
-base_est = getattr(final_model, "base_estimator", final_model)
-if hasattr(base_est, "feature_importances_"):
-    feat_signal = {"type": "importances", "values": np.asarray(base_est.feature_importances_).tolist()}
-elif hasattr(base_est, "coef_"):
-    feat_signal = {"type": "coef", "values": np.ravel(base_est.coef_).tolist()}
-
-# ---- Save metrics.json ----
-metrics = {
-    "timestamp": ts,
-    "rows_total": int(len(df)),
-    "rows_train": int(len(Xtr)),
-    "rows_test": int(len(Xte)),
-    "threshold_minutes": int(threshold),
-    "features": FEATURES,
-    "model": desc,
-    "used_calibration": bool(used_calibration),
-    "accuracy": float(acc),
-    "roc_auc": float(auc),
-    "brier": float(brier),
-    "class_balance": {"positive": pos, "negative": neg, "positive_rate": float(rate)},
-    "feature_signal": feat_signal,        # PATCH
-    "canonical_model": str(out_path.as_posix()),
-    "versioned_model": str(ts_file.as_posix()),
-}
-with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
-    json.dump(metrics, f, ensure_ascii=False, indent=2)
+    # ---- Save metrics.json ----
+    metrics = {
+        "timestamp": ts,
+        "rows_total": int(len(df)),
+        "rows_train": int(len(Xtr)),
+        "rows_test": int(len(Xte)),
+        "threshold_minutes": int(threshold),
+        "features": FEATURES,
+        "model": desc,
+        "used_calibration": bool(used_calibration),
+        "accuracy": float(acc),
+        "roc_auc": float(auc),
+        "brier": float(brier),
+        "class_balance": {"positive": pos, "negative": neg, "positive_rate": float(rate)},
+        "canonical_model": str(out_path.as_posix()),
+        "versioned_model": str(ts_file.as_posix()),
+    }
+    with open(out_dir / "metrics.json", "w", encoding="utf-8") as f:
+        json.dump(metrics, f, ensure_ascii=False, indent=2)
 
     print(f"✅ Saved: {ts_file.name}")
     print(f"✅ Updated canonical: {out_path.name}")
@@ -206,6 +199,3 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
-
-
-
