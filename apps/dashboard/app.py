@@ -453,6 +453,8 @@ with st.expander("🧪 Model diagnostics / 모델 진단", expanded=False):
     from services.ai.model import load_model, FEATURES as CODE_FEATURES
     import numpy as _np
     from sklearn.dummy import DummyClassifier
+    from pathlib import Path
+    import json
 
     def _final_estimator(m):
         est = m
@@ -476,8 +478,7 @@ with st.expander("🧪 Model diagnostics / 모델 진단", expanded=False):
         st.write("code FEATURES:", CODE_FEATURES)
 
         # 1) Dummy model?
-        st.write("is DummyClassifier? / 더미 모델 여부:",
-                 isinstance(est, DummyClassifier))
+        st.write("is DummyClassifier? / 더미 모델 여부:", isinstance(est, DummyClassifier))
 
         # 2) Feature mismatch?
         if trained_feats is not None:
@@ -500,5 +501,18 @@ with st.expander("🧪 Model diagnostics / 모델 진단", expanded=False):
             st.write("feature_importances_ sum:", float(_np.sum(fi)))
         else:
             st.info("Model has no coef_ / feature_importances_. / 해당 속성이 없는 모델 타입일 수 있음")
+
+        # ---- NEW: show training metrics.json ----
+        try:
+            METRICS = ROOT / "services" / "ai" / "metrics.json"
+            if METRICS.exists():
+                st.markdown("**training metrics (metrics.json) / 학습 지표**")
+                with open(METRICS, "r", encoding="utf-8") as f:
+                    st.json(json.load(f))
+            else:
+                st.caption("metrics.json not found at services/ai/metrics.json")
+        except Exception as _e:
+            st.warning(f"Failed to load metrics.json: {_e}")
+
     except Exception as e:
         st.error(f"Diagnostics failed: {e}")
