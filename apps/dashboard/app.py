@@ -45,7 +45,7 @@ st.title("AI Factory & Logistics Ops-Twin — Germany Weather-Aware")
 # ── Sidebar: Controls ────────────────────────────────────────────────────────
 st.sidebar.header("Controls / 설정")
 
-# API key input (OpenWeatherMap)
+# API key input (OpenWeatherMap) — prefer st.secrets, fallback to env
 default_api = (st.secrets.get("OWM_API_KEY", None) if "OWM_API_KEY" in st.secrets else os.environ.get("OWM_API_KEY", ""))
 api_key = st.sidebar.text_input("OpenWeatherMap API Key", type="password", value=default_api) or default_api
 
@@ -83,7 +83,7 @@ w_weather = st.sidebar.slider("Weight: Weather risk / 날씨 리스크 가중치
 w_ai = round(1.0 - w_weather, 2)
 st.sidebar.write(f"Weight: AI delay prob = **{w_ai:.2f}**")
 
-# --- Debug toggle ---
+# --- Debug toggle (NEW) ---
 st.sidebar.markdown("---")
 _initial_debug = (str(st.secrets.get("SHOW_DEBUG", "0")) == "1") or (os.environ.get("SHOW_DEBUG", "0") == "1")
 show_debug = st.sidebar.checkbox("Show debug panel / 디버그 패널 표시", value=_initial_debug)
@@ -216,7 +216,7 @@ for w in records:
 
 weather_df = pd.DataFrame(records)
 
-# Optional debug: show unique AI probabilities (only if SHOW_DEBUG=1)
+# Optional debug: show unique AI probabilities (only if sidebar toggle ON)
 if show_debug:
     with st.expander("Debug: unique AI probs / 고유 AI 확률 확인", expanded=False):
         try:
