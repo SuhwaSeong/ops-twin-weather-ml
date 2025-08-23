@@ -32,7 +32,6 @@ pip install -r requirements.txt
 
 # 4) Run app / 대시보드 실행
 streamlit run apps/dashboard/app.py
-
 ````
 
 **Notes / 참고**
@@ -90,7 +89,6 @@ python scripts/build_delivery_history.py
 
 # KR: 템플릿·샘플 생성 / EN: make templates/samples
 python scripts/make_templates.py
-
 ```
 
 ---
@@ -114,7 +112,6 @@ python services/ai/train_model.py \
   --threshold 30 \
   --model rf \
   --calibrate
-
 ```
 
 **Tips / 팁**
@@ -139,7 +136,6 @@ python services/ai/train_model.py \
 # If you prefer .env file (optional) / .env 사용(선택)
 OWM_API_KEY=YOUR_OPENWEATHERMAP_KEY
 SHOW_DEBUG=0   # (optional) set 1 to show extra debug panels if available
-
 ```
 
 ---
@@ -222,4 +218,5 @@ SHOW_DEBUG=0   # (optional) set 1 to show extra debug panels if available
 ## License
 
 MIT
+
 
