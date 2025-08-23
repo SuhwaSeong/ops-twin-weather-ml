@@ -8,6 +8,16 @@ import joblib
 import pandas as pd
 import numpy as np
 
+# 임시 디버그 (원인 확인용)
+if __name__ == "__main__":
+    m = load_model()
+    import numpy as np, pandas as pd
+    X = pd.DataFrame([{"precip":0,"wind":0,"feels_like":15,"visibility":10000},
+                      {"precip":5,"wind":10,"feels_like":5,"visibility":500}])
+    p = m.predict_proba(X)[:,1]
+    print("model type:", type(m))
+    print("unique probs:", np.unique(p))
+
 # ---- Single source of truth ----
 FEATURES = ["precip", "wind", "feels_like", "visibility"]
 
@@ -82,3 +92,4 @@ def model_timestamp() -> float:
     If the file does not exist, returns 0.0.
     """
     return MODEL_PATH.stat().st_mtime if MODEL_PATH.exists() else 0.0
+
