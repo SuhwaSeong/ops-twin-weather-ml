@@ -1,0 +1,11 @@
+st.markdown("## Model Performance")
+render_kpi_cards()
+
+with st.expander("ROC Curve", expanded=False):
+    render_roc_curve()
+
+with st.expander("Confusion Matrix", expanded=False):
+    render_confusion_matrix()
+
+with st.expander("Feature Importances", expanded=False):
+    render_feature_importance()

@@ -1,0 +1,6 @@
+src,dst,base_eta_h
+Berlin,Hamburg,3.0
+Berlin,Frankfurt,5.5
+Munich,Frankfurt,4.0
+Cologne,Hamburg,4.2
+Munich,Berlin,5.8

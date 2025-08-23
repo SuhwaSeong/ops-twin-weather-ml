@@ -1,0 +1,11 @@
+﻿scikit-learn==1.7.1
+joblib
+pandas
+numpy
+requests
+streamlit
+plotly
+pytest
+black
+ruff
+python-dotenv
