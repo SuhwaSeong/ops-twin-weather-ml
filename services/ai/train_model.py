@@ -96,6 +96,9 @@ def main(input_csv: str, out_canonical: str, threshold: int,
     strat = y if min_class >= 2 else None
     if strat is None:
         print("[Warn] Too few samples per class for stratified split; using unstratified split.")
+    Xtr, Xte, ytr, yte = train_test_split(
+        X, y, test_size=float(test_size), random_state=42, stratify=strat
+    )
 
     # ---- Safe calibration decision (use counts on TRAIN split) ----
     tr_counts = np.bincount(ytr, minlength=2)
@@ -185,4 +188,5 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
+
 
