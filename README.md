@@ -16,7 +16,7 @@
 ---
 
 ## Quickstart / 시작하기
-```bash
+```
 # 1) (Optional) Create & activate venv / 가상환경(선택)
 python -m venv .venv
 # Windows: .venv\Scripts\activate
@@ -32,6 +32,7 @@ pip install -r requirements.txt
 
 # 4) Run app / 대시보드 실행
 streamlit run apps/dashboard/app.py
+
 ````
 
 **Notes / 참고**
@@ -83,12 +84,13 @@ README.md
 * **Template:** `city_routes_template.xlsx` (route definition).
 * **Generate / 생성 스크립트(선택):**
 
-```bash
+```
 # KR: 학습용 배송 이력 생성 / EN: build training history
 python scripts/build_delivery_history.py
 
 # KR: 템플릿·샘플 생성 / EN: make templates/samples
 python scripts/make_templates.py
+
 ```
 
 ---
@@ -97,7 +99,7 @@ python scripts/make_templates.py
 
 `services/ai/train_model.py`는 **랜덤포레스트(RF)** 또는 **로지스틱 회귀(LR)** 기반 이진 분류 모델을 학습합니다. 확률 보정(Calibration)도 선택 가능하며, 데이터가 적을 때는 안전하게 자동 해제됩니다.
 
-```bash
+```
 # Basic RF training (threshold=30 minutes) / 기본 학습
 python services/ai/train_model.py \
   --input data/training/delivery_history.csv \
@@ -112,6 +114,7 @@ python services/ai/train_model.py \
   --threshold 30 \
   --model rf \
   --calibrate
+
 ```
 
 **Tips / 팁**
@@ -132,10 +135,11 @@ python services/ai/train_model.py \
 
 ## Configuration (.env) / 설정
 
-```env
+```
 # If you prefer .env file (optional) / .env 사용(선택)
 OWM_API_KEY=YOUR_OPENWEATHERMAP_KEY
-SHOW_DEBUG=0   # set 1 to show debug panel / 1이면 디버그 패널 표시
+SHOW_DEBUG=0   # (optional) set 1 to show extra debug panels if available
+
 ```
 
 ---
@@ -167,7 +171,7 @@ SHOW_DEBUG=0   # set 1 to show debug panel / 1이면 디버그 패널 표시
 6. **Secrets / 환경변수**
 
    * `OWM_API_KEY` = your key
-   * (optional) `SHOW_DEBUG=1` to reveal the debug panel
+   * (optional) `SHOW_DEBUG=1` to reveal the debug panel (if present)
 
 ---
 
@@ -219,6 +223,4 @@ SHOW_DEBUG=0   # set 1 to show debug panel / 1이면 디버그 패널 표시
 
 MIT
 
-```
-::contentReference[oaicite:0]{index=0}
 ```
