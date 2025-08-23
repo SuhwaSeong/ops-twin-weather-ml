@@ -223,4 +223,3 @@ SHOW_DEBUG=0   # (optional) set 1 to show extra debug panels if available
 
 MIT
 
-```
