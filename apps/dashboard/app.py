@@ -456,6 +456,60 @@ if len(hi):
 else:
     st.success("All routes normal. Proceed.")
 
+
+# ── Model diagnostics (paste just above "Model / environment metadata") ──
+with st.expander("🧪 Model diagnostics", expanded=False):
+    from services.ai.model import load_model, FEATURES
+    import numpy as np
+    m = load_model()
+
+    # 파이프라인이면 최종 추정기 추출
+    est = m
+    steps = getattr(m, "named_steps", None)
+    if steps:
+        for name, step in reversed(list(steps.items())):
+            if hasattr(step, "predict_proba") or hasattr(step, "predict"):
+                est = step; break
+
+    st.write("model type:", type(m).__name__)
+    st.write("final estimator:", type(est).__name__)
+
+    # 학습 시 피처 이름 vs 코드의 FEATURES
+    trained_feats = getattr(est, "feature_names_in_", getattr(m, "feature_names_in_", None))
+    st.write("trained features:", None if trained_feats is None else list(trained_feats))
+    st.write("code FEATURES:", FEATURES)
+
+    # 1) DummyClassifier?
+    try:
+        from sklearn.dummy import DummyClassifier
+        if isinstance(est, DummyClassifier):
+            st.error("DummyClassifier detected → '진짜' 모델로 재학습 필요")
+        else:
+            st.success("Not a DummyClassifier.")
+    except Exception:
+        pass
+
+    # 2) 피처 불일치?
+    if trained_feats is not None:
+        missing_in_code = [c for c in trained_feats if c not in FEATURES]
+        extra_in_code   = [c for c in FEATURES if c not in trained_feats]
+        if missing_in_code or extra_in_code:
+            st.error({"missing_in_code": missing_in_code, "extra_in_code": extra_in_code})
+            st.caption("→ 학습 피처와 코드 FEATURES가 다름(피처 불일치).")
+        else:
+            st.success("Trained features == Code FEATURES (OK)")
+
+    # 3) 가중치(영향력) 거의 0?
+    if hasattr(est, "coef_"):
+        st.write("coef_ norm:", float(np.linalg.norm(est.coef_)))
+    elif hasattr(est, "feature_importances_"):
+        fi = getattr(est, "feature_importances_")
+        st.write("feature_importances_ sum:", float(np.sum(fi)))
+    else:
+        st.info("coef_/feature_importances_가 없는 모델 타입일 수 있습니다.")
+
+
+
 # --- Model / environment metadata ---
 try:
     import sklearn, joblib
