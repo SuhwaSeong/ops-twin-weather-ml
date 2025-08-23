@@ -206,6 +206,20 @@ for w in records:
 # Build DataFrame
 weather_df = pd.DataFrame(records)
 
+# --- DEBUG: AI 확률이 상수인지 확인 (임시) ---
+with st.expander("Debug: unique AI probs", expanded=False):
+    try:
+        vals = weather_df["ai_delay_prob"].dropna().to_numpy()
+        uniq = np.unique(vals)
+        st.write("unique probs:", uniq.tolist())
+        st.write("count:", len(uniq))
+        if len(uniq) == 1:
+            st.error("상수 예측입니다 (더미 모델이거나 피처 불일치).")
+        else:
+            st.success("행마다 확률이 다릅니다 (정상).")
+    except Exception as e:
+        st.warning(f"debug check failed: {e}")
+
 # Pretty percent column & tidy order
 if "ai_delay_prob" in weather_df.columns:
     weather_df["AI Delay Probability (%)"] = (weather_df["ai_delay_prob"] * 100).round(2)
