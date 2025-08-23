@@ -467,3 +467,69 @@ try:
 except Exception:
     st.caption("Model metadata unavailable.")
 
+# ── Model diagnostics (paste near the end of app.py) ───────────────────────────
+with st.expander("🧪 Model diagnostics", expanded=False):
+    from services.ai.model import load_model, FEATURES
+    import numpy as np
+
+    def _final_estimator(m):
+        # If Pipeline, return the last step that can predict; else m itself
+        est = m
+        steps = getattr(m, "named_steps", None)
+        if steps:
+            for name, step in reversed(list(steps.items())):
+                if hasattr(step, "predict_proba") or hasattr(step, "predict"):
+                    est = step
+                    break
+        return est
+
+    m = load_model()
+    est = _final_estimator(m)
+
+    st.write("model type:", type(m).__name__)
+    st.write("final estimator:", type(est).__name__)
+
+    trained_feats = getattr(est, "feature_names_in_", getattr(m, "feature_names_in_", None))
+    st.write("feature_names_in_ (trained):", None if trained_feats is None else list(trained_feats))
+    st.write("FEATURES (code):", FEATURES)
+
+    # 1) DummyClassifier 인지
+    try:
+        from sklearn.dummy import DummyClassifier
+        if isinstance(est, DummyClassifier):
+            st.error(f"DummyClassifier detected (strategy={getattr(est, 'strategy', None)}) → '진짜' 모델로 재학습 필요")
+        else:
+            st.success("Not a DummyClassifier.")
+    except Exception as _:
+        pass
+
+    # 2) 피처 불일치 확인
+    if trained_feats is not None:
+        missing_in_code = [c for c in trained_feats if c not in FEATURES]
+        extra_in_code   = [c for c in FEATURES if c not in trained_feats]
+        if missing_in_code or extra_in_code:
+            st.error({"missing_in_code": missing_in_code, "extra_in_code": extra_in_code})
+            st.caption("→ 학습 피처와 현재 코드 FEATURES가 다릅니다(피처 불일치).")
+        else:
+            st.success("Trained features == Code FEATURES (OK)")
+
+    # 3) 로지스틱/트리 가중치가 거의 0인지
+    if hasattr(est, "coef_"):
+        import numpy as _np
+        norm = float(_np.linalg.norm(est.coef_))
+        st.write("coef_ norm:", norm)
+        if norm < 1e-6:
+            st.error("coef_가 거의 0 → 피처 영향이 거의 없음(전처리/스케일 문제 가능).")
+        else:
+            st.success("coef_가 0이 아님 (OK)")
+    elif hasattr(est, "feature_importances_"):
+        fi = getattr(est, "feature_importances_")
+        st.write("feature_importances_ sum:", float(np.sum(fi)), "values:", fi.tolist())
+        if float(np.sum(fi)) < 1e-6:
+            st.error("feature_importances_ 합이 거의 0 → 피처 영향이 거의 없음.")
+        else:
+            st.success("의미 있는 feature_importances_ (OK)")
+    else:
+        st.info("coef_/feature_importances_가 없는 모델 타입일 수 있습니다.")
+
+
