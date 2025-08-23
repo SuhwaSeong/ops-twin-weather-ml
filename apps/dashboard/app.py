@@ -144,22 +144,3 @@ def main(input_csv: str, out_canonical: str, threshold: int, model_type: str, ca
     print(f"✅ Saved: {ts_file.name}")
     print(f"✅ Updated canonical: {out_path.name}")
     print(f"📊 Metrics: { (out_dir / 'metrics.json').as_posix() }")
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Train delay classifier with optional calibration.")
-    ap.add_argument("--input",  default="data/training/delivery_history.csv",
-                    help="Path to training CSV relative to project root.")
-    ap.add_argument("--output", default="services/ai/delay_model.pkl",
-                    help="Canonical model path (a timestamped copy is also saved).")
-    ap.add_argument("--threshold", type=int, default=30,
-                    help="Minutes to define positive (delay >= threshold).")
-    ap.add_argument("--model", choices=["rf", "lr"], default="rf",
-                    help="Base estimator: rf(RandomForest) or lr(LogisticRegression).")
-    ap.add_argument("--calibrate", action="store_true",
-                    help="Enable probability calibration (isotonic, cv=3).")
-    ap.add_argument("--test_size", type=float, default=0.2,
-                    help="Test split ratio.")
-    args = ap.parse_args()
-
-    main(args.input, args.output, args.threshold, args.model, args.calibrate, args.test_size)
